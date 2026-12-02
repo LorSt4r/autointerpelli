@@ -67,6 +67,14 @@ def _cmd_scan(config_file: str | None, dry_run: bool, limit: int | None) -> int:
         if stats.first_run:
             print("Modalità primo avvio silenzioso: db inizializzato (seeded=1).")
 
+        if stats.drift_alerts:
+            print("\n⚠️  Possibile parser drift silenzioso:")
+            for alert in stats.drift_alerts:
+                print(
+                    f"  - {alert.connector}: {alert.current_items} item "
+                    f"(mediana 7g={alert.baseline_median}, vuote={alert.sources_empty}/{alert.sources_ok}, {alert.reason})"
+                )
+
         shown = all_matched if dry_run else to_notify
         if shown:
             print(f"\n--- Avvisi trovati ({len(shown)}) ---")
@@ -86,6 +94,44 @@ def _cmd_scan(config_file: str | None, dry_run: bool, limit: int | None) -> int:
 
             sent = asyncio.run(_send())
             print(f"Notifiche Telegram inviate: {sent}")
+        return 0
+    finally:
+        db.close()
+
+
+def _cmd_doctor(config_file: str | None) -> int:
+    cfg = load_config(config_file)
+    _setup_logging(cfg.log_level)
+    db = Database(cfg.db_path)
+    try:
+        summary = db.get_connector_health_summary()
+        stale_empty = db.get_stale_empty_schools(min_empty_scans=48)
+        erroring = db.get_erroring_schools(min_errors=5)
+
+        print("=== AutoInterpelli Doctor ===")
+        last_scan = db.get_meta("last_scan_at") or "mai"
+        print(f"Ultima scansione: {last_scan}")
+
+        if not summary:
+            print("Nessuna telemetria connettori ancora registrata (esegui almeno una scansione completa).")
+        else:
+            print("\nConnettori (ultimi 7 giorni):")
+            for row in summary:
+                print(
+                    f"  - {row['connector']:<16} status={row['status']:<10} "
+                    f"items={row['latest_items']:<5} median7d={row['median_7d']:<6} "
+                    f"ok={row['sources_ok']} empty={row['sources_empty']} err={row['error_count']} "
+                    f"runs={row['runs_7d']}"
+                )
+
+        print(f"\nScuole sempre vuote (>=48 scan): {len(stale_empty)}")
+        for s in stale_empty[:10]:
+            print(f"  - {s.code} | {s.name} (empty={s.consecutive_empty_scans}, connectors={','.join(s.connectors)})")
+
+        print(f"Scuole in errore cronico (>=5 errori): {len(erroring)}")
+        for s in erroring[:10]:
+            print(f"  - {s.code} | {s.name} (err={s.consecutive_errors}, last={s.last_error[:80]})")
+
         return 0
     finally:
         db.close()
@@ -118,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     scan_p.add_argument("--limit", type=int, default=None, help="Limita il numero di scuole (test)")
 
     sub.add_parser("run", help="Avvia il bot Telegram con scansioni periodiche")
+    sub.add_parser("doctor", help="Mostra telemetria connettori, drift e scuole critiche")
 
     args = parser.parse_args(argv)
     if args.command == "discover":
@@ -126,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_scan(args.config, dry_run=args.dry_run, limit=args.limit)
     if args.command == "run":
         return _cmd_run(args.config)
+    if args.command == "doctor":
+        return _cmd_doctor(args.config)
     return 1
 
 

@@ -34,7 +34,7 @@ from autointerpelli.matching import (
     parse_deadline_iso,
     strip_accents,
 )
-from autointerpelli.models import EnrichedNotice, RawNotice, ScanStats, School
+from autointerpelli.models import ConnectorRunStat, EnrichedNotice, RawNotice, ScanStats, School
 from autointerpelli.pdf_reader import fetch_and_extract_pdf_text
 
 logger = logging.getLogger(__name__)
@@ -68,36 +68,41 @@ class ScanEngine:
         sem: asyncio.Semaphore,
         spaggiari_sem: asyncio.Semaphore,
         school: School,
-    ) -> tuple[list[RawNotice], bool, str]:
+    ) -> tuple[list[RawNotice], bool, str, dict[str, tuple[int, bool]]]:
         async with sem:
             collected: list[RawNotice] = []
             errors: list[str] = []
             any_ok = False
+            per_connector: dict[str, tuple[int, bool]] = {}
 
             connectors = school.connectors or ["generic_html"]
             for conn in connectors:
                 try:
+                    batch: list[RawNotice] = []
                     if conn == "argo_albo":
-                        collected.extend(await collect_argo_albo(client, school))
+                        batch = await collect_argo_albo(client, school)
                         any_ok = True
                     elif conn == "spaggiari_albo":
                         async with spaggiari_sem:
-                            collected.extend(await collect_spaggiari(client, school))
+                            batch = await collect_spaggiari(client, school)
                             await asyncio.sleep(0.8)
                         any_ok = True
                     elif conn == "nuvola_albo":
-                        collected.extend(await collect_nuvola(client, school))
+                        batch = await collect_nuvola(client, school)
                         any_ok = True
                     elif conn == "wordpress":
-                        collected.extend(await collect_wordpress(client, school))
+                        batch = await collect_wordpress(client, school)
                         any_ok = True
                     elif conn == "generic_html":
-                        collected.extend(await collect_generic_html(client, school))
+                        batch = await collect_generic_html(client, school)
                         any_ok = True
+                    collected.extend(batch)
+                    per_connector[conn] = (len(batch), True)
                 except Exception as exc:
                     errors.append(f"{conn}: {exc}")
+                    per_connector[conn] = (0, False)
 
-            return collected, any_ok, "; ".join(errors)
+            return collected, any_ok, "; ".join(errors), per_connector
 
     async def _enrich_candidate(
         self,
@@ -209,6 +214,12 @@ class ScanEngine:
         sem = asyncio.Semaphore(self.config.scraping.concurrency)
         spaggiari_sem = asyncio.Semaphore(1)
         raw_items: list[RawNotice] = []
+        connector_stats: dict[str, ConnectorRunStat] = {}
+
+        def _get_cstat(conn_name: str) -> ConnectorRunStat:
+            if conn_name not in connector_stats:
+                connector_stats[conn_name] = ConnectorRunStat(connector=conn_name)
+            return connector_stats[conn_name]
 
         async with create_async_client(timeout_s=self.config.scraping.request_timeout_s) as client:
             # 1. Raccogli dagli UST abilitati
@@ -218,21 +229,30 @@ class ScanEngine:
             ]
             ust_tasks = []
             if torino_zones:
-                ust_tasks.append(("torino_city", collect_ust_torino(client)))
+                ust_tasks.append(("torino_city", "ust_torino", collect_ust_torino(client)))
             if "trapani_prov" in active_zones:
-                ust_tasks.append(("trapani_prov", collect_ust_trapani(client)))
+                ust_tasks.append(("trapani_prov", "ust_trapani", collect_ust_trapani(client)))
 
             if ust_tasks:
-                ust_results = await asyncio.gather(*(t[1] for t in ust_tasks), return_exceptions=True)
-                for (zkey, _), res in zip(ust_tasks, ust_results):
+                ust_results = await asyncio.gather(*(t[2] for t in ust_tasks), return_exceptions=True)
+                for (zkey, conn_name, _), res in zip(ust_tasks, ust_results):
                     stats.ust_sources_scanned += 1
+                    cstat = _get_cstat(conn_name)
+                    cstat.sources_attempted += 1
                     if isinstance(res, Exception):
                         stats.ust_errors += 1
+                        cstat.error_count += 1
                         logger.warning("Errore collector UST %s: %s", zkey, res)
                     else:
                         items, ok = res
                         if not ok:
                             stats.ust_errors += 1
+                            cstat.error_count += 1
+                        else:
+                            cstat.sources_ok += 1
+                            cstat.items_fetched += len(items)
+                            if not items:
+                                cstat.sources_empty += 1
                         raw_items.extend(items)
 
             # 2. Raccogli da tutte le scuole
@@ -245,13 +265,27 @@ class ScanEngine:
                 if isinstance(res, Exception):
                     stats.schools_errors += 1
                     self.db.record_school_health(school.code, False, str(res))
+                    for conn in (school.connectors or ["generic_html"]):
+                        cstat = _get_cstat(conn)
+                        cstat.sources_attempted += 1
+                        cstat.error_count += 1
                 else:
-                    items, any_ok, err_msg = res
+                    items, any_ok, err_msg, per_connector = res
                     if any_ok:
-                        self.db.record_school_health(school.code, True)
+                        self.db.record_school_health(school.code, True, items_count=len(items))
                     else:
                         stats.schools_errors += 1
                         self.db.record_school_health(school.code, False, err_msg or "unreachable")
+                    for conn, (cnt, ok) in per_connector.items():
+                        cstat = _get_cstat(conn)
+                        cstat.sources_attempted += 1
+                        if ok:
+                            cstat.sources_ok += 1
+                            cstat.items_fetched += cnt
+                            if cnt == 0:
+                                cstat.sources_empty += 1
+                        else:
+                            cstat.error_count += 1
                     raw_items.extend(items)
 
             # 3. Filtra già visti e non candidati
@@ -394,6 +428,11 @@ class ScanEngine:
 
         stats.finished_at = utc_now_iso()
         stats.duration_s = round(time.monotonic() - t0, 2)
+        stats.connector_stats = connector_stats
+        if limit_schools is None:
+            for cstat in connector_stats.values():
+                self.db.record_connector_run(cstat, run_at=stats.started_at)
+            stats.drift_alerts = self.db.detect_connector_drift(connector_stats)
         self.db.set_meta("last_scan_at", stats.finished_at)
         self.db.set_meta("last_scan_duration_s", str(stats.duration_s))
 

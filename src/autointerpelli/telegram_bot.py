@@ -55,6 +55,8 @@ class InterpelliBot:
         self._consecutive_degraded = 0
         self._in_alert_state = False
         self._last_alert_ts = 0.0
+        self._last_drift_alert_ts = 0.0
+        self._in_drift_alert = False
 
     def _is_authorized(self, chat_id: int) -> bool:
         if self.config.admin_chat_id is not None and chat_id == self.config.admin_chat_id:
@@ -340,6 +342,29 @@ class InterpelliBot:
                     f"• Durata: {stats.duration_s}s"
                 )
                 await self._notify_admin(context.bot, recovery_text, respect_cooldown=False)
+
+        if stats.drift_alerts:
+            now_m = time.monotonic()
+            if self._last_drift_alert_ts == 0.0 or (now_m - self._last_drift_alert_ts) >= 21600:
+                lines = ["🔎 <b>AutoInterpelli — Possibile parser drift silenzioso</b>"]
+                for alert in stats.drift_alerts:
+                    reason_lbl = "0 elementi" if alert.reason == "zero_items" else "calo anomalo"
+                    lines.append(
+                        f"• <code>{html.escape(alert.connector)}</code>: <b>{alert.current_items}</b> item "
+                        f"(mediana 7g: {alert.baseline_median:.0f}, vuote: {alert.sources_empty}/{alert.sources_ok}, "
+                        f"{reason_lbl} x{alert.consecutive_anomalies})"
+                    )
+                if await self._notify_admin(context.bot, "\n".join(lines), respect_cooldown=False):
+                    self._last_drift_alert_ts = now_m
+                    self._in_drift_alert = True
+        elif self._in_drift_alert:
+            self._in_drift_alert = False
+            self._last_drift_alert_ts = 0.0
+            await self._notify_admin(
+                context.bot,
+                "✅ <b>AutoInterpelli — Parser drift rientrato</b>\nI connettori sono tornati in linea con la baseline.",
+                respect_cooldown=False,
+            )
 
     async def check_reminders_job(self, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Invia un promemoria 2-3 ore prima della scadenza per gli interpelli salvati in 'Da fare'."""

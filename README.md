@@ -43,7 +43,7 @@ flowchart LR
   - `spaggiari_albo.py`: Dual table + Bootstrap card parser with dedicated `asyncio.Semaphore(1)` pacing for `HTTP 429/509` shared-proxy rate limits.
   - `nuvola_albo.py`, `wordpress_site.py` (`wp-json/wp/v2/posts`), `generic_html.py`, `ust_torino.py` (12-column live portal parser), `ust_trapani.py`.
 - **Matching & Enrichment (`matching.py`, `pdf_reader.py`, `engine.py`):** Lazy PDF download (5 MB cap) and parsing in `asyncio.to_thread`, exclusion of false positives (decrees, ATA/DSGA, extensions), **D.M. 255/2023** subject-code normalization (`EEEE`, `ADEE`, `A011`, `A012`, `ADSS`), Italian timezone-aware deadline parsing (`Europe/Rome`), and expired-notice suppression.
-- **Persistence & Health (`db.py`, `Dockerfile`):** Thread-safe SQLite in WAL mode with idempotent migrations, 72-hour cross-source deduplication, per-chat preferences/muted schools, deadline reminder tracking, and a Docker `HEALTHCHECK` verifying `last_scan_at` freshness.
+- **Persistence & Health (`db.py`, `Dockerfile`):** Thread-safe SQLite in WAL mode with idempotent migrations, 72-hour cross-source deduplication, per-chat preferences/muted schools, deadline reminder tracking, per-connector drift detection (`connector_runs` + `autointerpelli doctor`), and a Docker `HEALTHCHECK` verifying `last_scan_at` freshness.
 
 ---
 
@@ -56,7 +56,7 @@ flowchart LR
 | **Polling Cadence** | Every **10 minutes** (3× faster than commercial 30-min trackers) |
 | **Memory Footprint** | Enforced **`≤256 MB`** Docker `mem_limit` on Oracle Cloud ARM64 |
 | **Cross-Source Dedup** | **72h window** in SQLite WAL (**101/136** duplicates filtered in benchmark) |
-| **Automated Tests** | **21/21** `pytest` & `pytest-asyncio` unit tests passing |
+| **Automated Tests** | **25/25** `pytest` & `pytest-asyncio` unit tests passing |
 
 ---
 
@@ -76,6 +76,7 @@ Create a bot with `@BotFather` to get `TELEGRAM_BOT_TOKEN`, retrieve your numeri
 uv sync --locked
 uv run autointerpelli discover
 uv run autointerpelli scan --dry-run
+uv run autointerpelli doctor
 uv run autointerpelli run
 ```
 

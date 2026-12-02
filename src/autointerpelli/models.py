@@ -27,6 +27,8 @@ class School:
     last_ok_at: str = ""
     consecutive_errors: int = 0
     last_error: str = ""
+    consecutive_empty_scans: int = 0
+    last_non_empty_at: str = ""
 
 
 @dataclass(slots=True)
@@ -90,6 +92,31 @@ class DiscoveryStats:
 
 
 @dataclass(slots=True)
+class ConnectorRunStat:
+    """Metriche aggregate per singolo connettore in una scansione."""
+
+    connector: str
+    sources_attempted: int = 0
+    sources_ok: int = 0
+    sources_empty: int = 0
+    items_fetched: int = 0
+    error_count: int = 0
+
+
+@dataclass(slots=True)
+class DriftAlert:
+    """Segnale di anomalia/drift silenzioso rilevato su un connettore."""
+
+    connector: str
+    reason: str  # zero_items | sharp_drop
+    current_items: int
+    baseline_median: float
+    sources_ok: int
+    sources_empty: int
+    consecutive_anomalies: int
+
+
+@dataclass(slots=True)
 class ScanStats:
     """Statistiche di una scansione completa."""
 
@@ -106,3 +133,5 @@ class ScanStats:
     new_stored: int = 0
     deduplicated: int = 0
     first_run: bool = False
+    connector_stats: dict[str, ConnectorRunStat] = field(default_factory=dict)
+    drift_alerts: list[DriftAlert] = field(default_factory=list)

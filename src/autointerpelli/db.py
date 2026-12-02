@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import statistics
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from autointerpelli.matching import is_notice_open
-from autointerpelli.models import EnrichedNotice, School
+from autointerpelli.models import ConnectorRunStat, DriftAlert, EnrichedNotice, School
 
 ROME_TZ = ZoneInfo("Europe/Rome")
 
@@ -61,7 +63,9 @@ class Database:
                     last_discovered_at TEXT NOT NULL DEFAULT '',
                     last_ok_at TEXT NOT NULL DEFAULT '',
                     consecutive_errors INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT NOT NULL DEFAULT ''
+                    last_error TEXT NOT NULL DEFAULT '',
+                    consecutive_empty_scans INTEGER NOT NULL DEFAULT 0,
+                    last_non_empty_at TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS notices (
@@ -126,9 +130,29 @@ class Database:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS connector_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_at TEXT NOT NULL,
+                    connector TEXT NOT NULL,
+                    sources_attempted INTEGER NOT NULL DEFAULT 0,
+                    sources_ok INTEGER NOT NULL DEFAULT 0,
+                    sources_empty INTEGER NOT NULL DEFAULT 0,
+                    items_fetched INTEGER NOT NULL DEFAULT 0,
+                    error_count INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_connector_runs_lookup ON connector_runs(connector, run_at);
                 """
             )
             # Migrazioni idempotenti per DB esistenti
+            school_cols = {
+                row["name"] for row in cur.execute("PRAGMA table_info(schools)").fetchall()
+            }
+            if "consecutive_empty_scans" not in school_cols:
+                cur.execute("ALTER TABLE schools ADD COLUMN consecutive_empty_scans INTEGER NOT NULL DEFAULT 0")
+            if "last_non_empty_at" not in school_cols:
+                cur.execute("ALTER TABLE schools ADD COLUMN last_non_empty_at TEXT NOT NULL DEFAULT ''")
             notice_cols = {
                 row["name"] for row in cur.execute("PRAGMA table_info(notices)").fetchall()
             }
@@ -234,6 +258,8 @@ class Database:
             last_ok_at=row["last_ok_at"],
             consecutive_errors=row["consecutive_errors"],
             last_error=row["last_error"],
+            consecutive_empty_scans=row["consecutive_empty_scans"],
+            last_non_empty_at=row["last_non_empty_at"],
         )
 
     def get_schools(self, zone_keys: list[str] | None = None) -> list[School]:
@@ -250,19 +276,177 @@ class Database:
                 ).fetchall()
             return [self._row_to_school(r) for r in rows]
 
-    def record_school_health(self, code: str, ok: bool, error: str = "") -> None:
+    def record_school_health(
+        self,
+        code: str,
+        ok: bool,
+        error: str = "",
+        *,
+        items_count: int | None = None,
+    ) -> None:
+        now = utc_now_iso()
         with self._lock:
             if ok:
-                self._conn.execute(
-                    "UPDATE schools SET last_ok_at = ?, consecutive_errors = 0, last_error = '' WHERE code = ?",
-                    (utc_now_iso(), code),
-                )
+                if items_count is None:
+                    self._conn.execute(
+                        "UPDATE schools SET last_ok_at = ?, consecutive_errors = 0, last_error = '' WHERE code = ?",
+                        (now, code),
+                    )
+                elif items_count > 0:
+                    self._conn.execute(
+                        "UPDATE schools SET last_ok_at = ?, consecutive_errors = 0, last_error = '', "
+                        "consecutive_empty_scans = 0, last_non_empty_at = ? WHERE code = ?",
+                        (now, now, code),
+                    )
+                else:
+                    self._conn.execute(
+                        "UPDATE schools SET last_ok_at = ?, consecutive_errors = 0, last_error = '', "
+                        "consecutive_empty_scans = consecutive_empty_scans + 1 WHERE code = ?",
+                        (now, code),
+                    )
             else:
                 self._conn.execute(
                     "UPDATE schools SET consecutive_errors = consecutive_errors + 1, last_error = ? WHERE code = ?",
                     (error[:400], code),
                 )
             self._conn.commit()
+
+    def get_stale_empty_schools(self, min_empty_scans: int = 48) -> list[School]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM schools WHERE consecutive_empty_scans >= ? "
+                "ORDER BY consecutive_empty_scans DESC, name",
+                (min_empty_scans,),
+            ).fetchall()
+            return [self._row_to_school(r) for r in rows]
+
+    def get_erroring_schools(self, min_errors: int = 5) -> list[School]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM schools WHERE consecutive_errors >= ? "
+                "ORDER BY consecutive_errors DESC, name",
+                (min_errors,),
+            ).fetchall()
+            return [self._row_to_school(r) for r in rows]
+
+    # --- Connector Telemetry & Drift Detection ---
+
+    def record_connector_run(self, stat: ConnectorRunStat, run_at: str = "") -> None:
+        ts = run_at or utc_now_iso()
+        cutoff = (datetime.now(UTC) - timedelta(days=14)).isoformat(timespec="seconds")
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO connector_runs (
+                    run_at, connector, sources_attempted, sources_ok,
+                    sources_empty, items_fetched, error_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ts,
+                    stat.connector,
+                    stat.sources_attempted,
+                    stat.sources_ok,
+                    stat.sources_empty,
+                    stat.items_fetched,
+                    stat.error_count,
+                ),
+            )
+            self._conn.execute("DELETE FROM connector_runs WHERE run_at < ?", (cutoff,))
+            self._conn.commit()
+
+    def detect_connector_drift(
+        self,
+        current_stats: dict[str, ConnectorRunStat],
+        *,
+        min_history: int = 5,
+        drop_ratio: float = 0.20,
+        min_consecutive: int = 2,
+        min_baseline: float = 5.0,
+    ) -> list[DriftAlert]:
+        alerts: list[DriftAlert] = []
+        cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+        with self._lock:
+            for connector, cur in current_stats.items():
+                if cur.sources_attempted == 0:
+                    continue
+                rows = self._conn.execute(
+                    """
+                    SELECT items_fetched FROM connector_runs
+                    WHERE connector = ? AND run_at >= ?
+                    ORDER BY run_at DESC, id DESC
+                    LIMIT 100
+                    """,
+                    (connector, cutoff),
+                ).fetchall()
+                if len(rows) < min_consecutive + min_history:
+                    continue
+                recent = [int(r["items_fetched"]) for r in rows[:min_consecutive]]
+                history = [int(r["items_fetched"]) for r in rows[min_consecutive:]]
+                baseline = float(statistics.median(history))
+                if baseline < min_baseline:
+                    continue
+                threshold = baseline * drop_ratio
+                if all(val == 0 or val < threshold for val in recent):
+                    reason = "zero_items" if cur.items_fetched == 0 else "sharp_drop"
+                    alerts.append(
+                        DriftAlert(
+                            connector=connector,
+                            reason=reason,
+                            current_items=cur.items_fetched,
+                            baseline_median=round(baseline, 1),
+                            sources_ok=cur.sources_ok,
+                            sources_empty=cur.sources_empty,
+                            consecutive_anomalies=min_consecutive,
+                        )
+                    )
+        return alerts
+
+    def get_connector_health_summary(self) -> list[dict[str, Any]]:
+        cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+        summary: list[dict[str, Any]] = []
+        with self._lock:
+            connectors = [
+                str(r["connector"])
+                for r in self._conn.execute(
+                    "SELECT DISTINCT connector FROM connector_runs ORDER BY connector"
+                ).fetchall()
+            ]
+            for conn in connectors:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM connector_runs
+                    WHERE connector = ? AND run_at >= ?
+                    ORDER BY run_at DESC, id DESC
+                    LIMIT 100
+                    """,
+                    (conn, cutoff),
+                ).fetchall()
+                if not rows:
+                    continue
+                latest = rows[0]
+                med = float(statistics.median(int(r["items_fetched"]) for r in rows))
+                latest_items = int(latest["items_fetched"])
+                if len(rows) < 7 or med < 5.0:
+                    status = "WARMING_UP" if len(rows) < 7 else "OK"
+                elif latest_items == 0 or latest_items < med * 0.20:
+                    status = "DRIFT"
+                else:
+                    status = "OK"
+                summary.append(
+                    {
+                        "connector": conn,
+                        "runs_7d": len(rows),
+                        "latest_items": latest_items,
+                        "median_7d": round(med, 1),
+                        "sources_ok": int(latest["sources_ok"]),
+                        "sources_empty": int(latest["sources_empty"]),
+                        "error_count": int(latest["error_count"]),
+                        "last_run_at": str(latest["run_at"]),
+                        "status": status,
+                    }
+                )
+        return summary
 
     # --- Notices ---
 
