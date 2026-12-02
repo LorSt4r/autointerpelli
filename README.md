@@ -69,7 +69,7 @@ cd autointerpelli
 cp config.example.yaml config.yaml
 cp .env.example .env
 ```
-Create a bot with `@BotFather`, set `TELEGRAM_BOT_TOKEN` in `.env`, run the bot once, send `/id` to retrieve your numeric chat ID, and set `TELEGRAM_CHAT_IDS` in `.env`. Customize `target_classes` and `zones` in `config.yaml`.
+Create a bot with `@BotFather` to get `TELEGRAM_BOT_TOKEN`, retrieve your numeric Chat ID via `@userinfobot` (or by sending `/id` to your bot once running), and set both in `.env`. Customize `target_classes` and `zones` in `config.yaml`.
 
 ### 2. Run Locally with `uv` (Python 3.12+)
 ```bash
@@ -91,7 +91,7 @@ An alternative `systemd` unit file is also provided in [deploy/autointerpelli.se
 <summary>Guida rapida in Italiano (per uso personale)</summary>
 
 1. Clona il repository, poi copia i file di configurazione: `cp config.example.yaml config.yaml` e `cp .env.example .env`.
-2. Crea un bot Telegram con `@BotFather`, inserisci il token in `.env` (`TELEGRAM_BOT_TOKEN`), avvia il container/bot e invia `/id` per ottenere il tuo Chat ID numerico da inserire in `TELEGRAM_CHAT_IDS`.
+2. Crea un bot Telegram con `@BotFather` per ottenere il token (`TELEGRAM_BOT_TOKEN`), recupera il tuo Chat ID numerico con `@userinfobot` (oppure inviando `/id` al bot una volta avviato) e inseriscili in `.env` (`TELEGRAM_CHAT_IDS`).
 3. Personalizza classi di concorso (`target_classes`) e comuni/province (`zones`) in `config.yaml`.
 4. Avvia in produzione con `mkdir -p data && docker compose up -d --build` (oppure in locale con `uv run autointerpelli discover && uv run autointerpelli run`).
 5. Comandi principali in chat: `/aperti`, `/ultimi`, `/salvati`, `/classi`, `/zone`, `/silenziate`, `/scan`, `/stato`, `/id`.
