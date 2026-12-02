@@ -1,0 +1,34 @@
+target_classes:
+  - EEEE
+  - ADEE
+  - A011
+  - A012
+  - ADSS
+
+zones:
+  torino_city:
+    enabled: true
+    label: "Torino città"
+    provincia: "TORINO"
+    comune: "TORINO"
+  # example_municipality:
+  #   enabled: true
+  #   label: "Example Municipality"
+  #   provincia: "TORINO"
+  #   comune: "COLLEGNO"
+  trapani_prov:
+    enabled: true
+    label: "Provincia di Trapani"
+    provincia: "TRAPANI"
+    comune: null
+
+mim_dataset_url: "https://dati.istruzione.it/opendata/opendata/catalogo/elements1/SCUANAGRAFESTAT20262720260901.csv"
+mim_catalog_url: "https://dati.istruzione.it/opendata/opendata/catalogo/elements1/?area=Scuole"
+
+scraping:
+  concurrency: 15
+  request_timeout_s: 15
+  pdf_max_bytes: 5242880
+  scan_interval_minutes: 10
+  discovery_refresh_days: 7
+  notify_ambiguous: false

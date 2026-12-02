@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" role="img" aria-label="AutoInterpelli — Async Public-Sector Ingestion Engine">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect width="420" height="96" rx="16" fill="url(#bg)" stroke="#334155" stroke-width="1.5"/>
+  <!-- Emblem badge -->
+  <rect x="18" y="18" width="60" height="60" rx="14" fill="url(#accent)" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2"/>
+  <!-- Radar arcs -->
+  <path d="M56 31 A14 14 0 0 1 65 44" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
+  <path d="M59 26 A20 20 0 0 1 70 44" fill="none" stroke="#818cf8" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
+  <!-- Bell icon -->
+  <path d="M48 33 C42.5 33 38.5 37.2 38.5 42.5 V49.5 L35.5 53.5 V55.5 H60.5 V53.5 L57.5 49.5 V42.5 C57.5 37.2 53.5 33 48 33 Z" fill="#f8fafc"/>
+  <path d="M44.5 57.5 A3.8 3.8 0 0 0 51.5 57.5" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- Wordmark -->
+  <text x="96" y="47" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.4" fill="#f8fafc">Auto<tspan fill="#38bdf8">Interpelli</tspan></text>
+  <text x="97" y="68" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" letter-spacing="0.2" fill="#94a3b8">Async Public-Sector Ingestion &amp; Alerting Engine</text>
+</svg>

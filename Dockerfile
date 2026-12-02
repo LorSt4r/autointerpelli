@@ -1,0 +1,24 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DB_PATH=/app/data/autointerpelli.db
+
+WORKDIR /app
+
+COPY pyproject.toml README.md config.example.yaml ./
+COPY src ./src
+
+RUN pip install --no-cache-dir . && \
+    useradd --create-home --shell /bin/bash appuser && \
+    mkdir -p /app/data && \
+    chown -R appuser:appuser /app
+
+USER appuser
+
+VOLUME ["/app/data"]
+
+HEALTHCHECK --interval=5m --timeout=10s --start-period=5m --retries=3 \
+    CMD python -c "import os, sqlite3, sys; from datetime import datetime, timezone; conn = sqlite3.connect(f'file:{os.environ.get(\"DB_PATH\", \"/app/data/autointerpelli.db\")}?mode=ro', uri=True, timeout=5); row = conn.execute(\"SELECT value FROM meta WHERE key='last_scan_at'\").fetchone(); dt = datetime.fromisoformat(row[0]) if row else None; dt = dt.replace(tzinfo=timezone.utc) if dt and dt.tzinfo is None else dt; sys.exit(0 if dt and (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).total_seconds() <= 2100 else 1)"
+
+CMD ["autointerpelli", "run"]

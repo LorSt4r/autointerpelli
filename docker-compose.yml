@@ -1,0 +1,13 @@
+services:
+  autointerpelli:
+    build: .
+    container_name: autointerpelli
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/app/data/autointerpelli.db
+    volumes:
+      - ./data:/app/data
+      - ./config.yaml:/app/config.yaml:ro
+    mem_limit: 256m

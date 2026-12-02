@@ -1,0 +1,16 @@
+[Unit]
+Description=AutoInterpelli Telegram Bot (Torino città e Provincia di Trapani)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/autointerpelli
+EnvironmentFile=/opt/autointerpelli/.env
+ExecStart=/opt/autointerpelli/.venv/bin/autointerpelli run
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

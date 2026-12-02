@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autointerpelli"
+version = "0.1.0"
+description = "Async multi-source public-sector ingestion and Telegram alerting engine for Italian school interpelli"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Lorenzo Vasile" }]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+    "pypdf>=5.0",
+    "python-telegram-bot[job-queue]>=21.6",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.5",
+    "PyYAML>=6.0",
+    "tzdata>=2024.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+]
+
+[project.scripts]
+autointerpelli = "autointerpelli.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/LorSt4r/autointerpelli"
+Repository = "https://github.com/LorSt4r/autointerpelli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autointerpelli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
