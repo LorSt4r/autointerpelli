@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md config.example.yaml ./
+COPY pyproject.toml README.md LICENSE config.example.yaml ./
 COPY src ./src
 
 RUN pip install --no-cache-dir . && \
