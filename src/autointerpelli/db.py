@@ -15,6 +15,7 @@ from autointerpelli.matching import is_notice_open
 from autointerpelli.models import ConnectorRunStat, DriftAlert, EnrichedNotice, School
 
 ROME_TZ = ZoneInfo("Europe/Rome")
+DYNAMIC_CONNECTORS: frozenset[str] = frozenset({"ust_torino_servizi"})
 
 
 def utc_now_iso() -> str:
@@ -375,7 +376,7 @@ class Database:
         cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
         with self._lock:
             for connector, cur in current_stats.items():
-                if cur.sources_attempted == 0:
+                if cur.sources_attempted == 0 or connector in DYNAMIC_CONNECTORS:
                     continue
                 rows = self._conn.execute(
                     """
@@ -434,7 +435,9 @@ class Database:
                 latest = rows[0]
                 med = float(statistics.median(int(r["items_fetched"]) for r in rows))
                 latest_items = int(latest["items_fetched"])
-                if len(rows) < 7 or med < 5.0:
+                if conn in DYNAMIC_CONNECTORS:
+                    status = "OK"
+                elif len(rows) < 7 or med < 5.0:
                     status = "WARMING_UP" if len(rows) < 7 else "OK"
                 elif latest_items == 0 or latest_items < med * 0.20:
                     status = "DRIFT"

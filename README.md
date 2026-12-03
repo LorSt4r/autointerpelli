@@ -56,7 +56,7 @@ flowchart LR
 | **Polling Cadence** | Every **10 minutes** (3× faster than commercial 30-min trackers) |
 | **Memory Footprint** | Enforced **`≤384 MB`** Docker `mem_limit` on Oracle Cloud ARM64 (incl. OCR) |
 | **Cross-Source Dedup** | **72h window** in SQLite WAL (**101/136** duplicates filtered in benchmark) |
-| **Automated Tests** | **29/29** `pytest` & `pytest-asyncio` unit tests passing |
+| **Automated Tests** | **32/32** `pytest` & `pytest-asyncio` unit tests passing |
 
 ---
 

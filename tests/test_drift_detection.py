@@ -140,3 +140,26 @@ mim_catalog_url: "https://example.invalid/cat"
     assert "AutoInterpelli Doctor" in out
     assert "argo_albo" in out
     assert "DRIFT" in out
+
+
+def test_dynamic_connector_ust_torino_servizi_skips_drift():
+    db = Database(":memory:")
+    _seed_runs(db, "ust_torino_servizi", [350, 360, 340, 355, 345, 0, 0])
+    _seed_runs(db, "ust_torino_wp", [60, 62, 58, 63, 61, 0, 0])
+
+    cur = {
+        "ust_torino_servizi": ConnectorRunStat(
+            connector="ust_torino_servizi", sources_attempted=1, sources_ok=1, sources_empty=1, items_fetched=0
+        ),
+        "ust_torino_wp": ConnectorRunStat(
+            connector="ust_torino_wp", sources_attempted=1, sources_ok=1, sources_empty=1, items_fetched=0
+        ),
+    }
+    alerts = db.detect_connector_drift(cur)
+    assert len(alerts) == 1
+    assert alerts[0].connector == "ust_torino_wp"
+
+    summary = {row["connector"]: row for row in db.get_connector_health_summary()}
+    assert summary["ust_torino_servizi"]["status"] == "OK"
+    assert summary["ust_torino_wp"]["status"] == "DRIFT"
+    db.close()

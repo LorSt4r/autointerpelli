@@ -75,6 +75,14 @@ class AppConfig(BaseModel):
     mim_dataset_url: str
     mim_catalog_url: str
     scraping: ScrapingConfig = Field(default_factory=ScrapingConfig)
+    school_url_overrides: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("school_url_overrides", mode="before")
+    @classmethod
+    def _normalize_overrides(cls, v: Any) -> dict[str, str]:
+        if not v or not isinstance(v, dict):
+            return {}
+        return {str(k).strip().upper(): str(val).strip() for k, val in v.items() if str(k).strip() and str(val).strip()}
 
     # Campi derivati da EnvSettings
     telegram_bot_token: str = ""

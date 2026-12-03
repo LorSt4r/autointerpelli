@@ -2,7 +2,8 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DB_PATH=/app/data/autointerpelli.db
+    DB_PATH=/app/data/autointerpelli.db \
+    PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
 
@@ -10,10 +11,12 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-ita && \
     rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml README.md LICENSE config.example.yaml ./
+COPY --from=ghcr.io/astral-sh/uv:0.7 /uv /usr/local/bin/uv
+
+COPY pyproject.toml uv.lock README.md LICENSE config.example.yaml ./
 COPY src ./src
 
-RUN pip install --no-cache-dir . && \
+RUN uv sync --locked --no-dev --no-editable && \
     useradd --create-home --shell /bin/bash appuser && \
     mkdir -p /app/data && \
     chown -R appuser:appuser /app

@@ -11,3 +11,8 @@ services:
       - ./data:/app/data
       - ./config.yaml:/app/config.yaml:ro
     mem_limit: 384m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,7 +1,7 @@
 """Test unitari per parser dei collector (Argo RSS, Spaggiari, UST Torino/Trapani) e sanitizzazione MIM."""
 
 from autointerpelli.collectors.argo_albo import parse_argo_rss
-from autointerpelli.collectors.base import edu_fallback_url, sanitize_school_url
+from autointerpelli.collectors.base import domain_fallback_urls, edu_fallback_url, sanitize_school_url
 from autointerpelli.collectors.spaggiari_albo import parse_spaggiari_html
 from autointerpelli.collectors.ust_torino import parse_ust_torino_html, parse_ust_torino_servizi_html
 from autointerpelli.collectors.ust_trapani import parse_ust_trapani_posts
@@ -238,3 +238,29 @@ def test_parse_ust_torino_servizi_table():
     assert ok_city
     assert not ok_brandizzo
     assert extract_matching_classes(items[1].detail_text, ["EEEE", "ADEE", "A011", "A012"]) == ["EEEE"]
+
+
+def test_domain_fallback_urls_and_school_overrides():
+    assert domain_fallback_urls("https://www.bossomonti.gov.it") == [
+        "https://www.bossomonti.edu.it",
+        "https://www.bossomonti.it",
+    ]
+    assert domain_fallback_urls("https://www.icgaribaldisalemi.it") == [
+        "https://www.icgaribaldisalemi.edu.it",
+    ]
+    assert domain_fallback_urls("https://www.scuola.edu.it") == []
+
+    csv_data = (
+        "ANNOSCOLASTICO,CODICEISTITUTORIFERIMENTO,CODICESCUOLA,DENOMINAZIONEISTITUTORIFERIMENTO,DESCRIZIONECOMUNE,PROVINCIA,DESCRIZIONETIPOLOGIAGRADOISTRUZIONESCUOLA,SITOWEBSCUOLA\n"
+        "202627,TPIC829001,TPIC829001,I.C. GARIBALDI,SALEMI,TRAPANI,ISTITUTO COMPRENSIVO,www.icgaribaldisalemi.it\n"
+    )
+    cfg = AppConfig(
+        zones={"trapani_prov": ZoneConfig(enabled=True, label="Trapani", provincia="TRAPANI", comune=None)},
+        mim_dataset_url="https://example.org/test.csv",
+        mim_catalog_url="https://example.org/cat",
+        school_url_overrides={"tpic829001": "https://icgaribaldisalemi.edu.it/"},
+    )
+    schools = parse_mim_csv(csv_data, cfg)
+    assert len(schools) == 1
+    assert schools[0].website_url == "https://icgaribaldisalemi.edu.it/"
+    assert "https://www.icgaribaldisalemi.it" in schools[0].extra_urls

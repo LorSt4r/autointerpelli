@@ -116,3 +116,53 @@ async def test_enrich_argo_notice_ranks_attachments_handles_p7m_and_inline_pdf(m
     assert any("uuid-interpello" in c for c in calls)
     # Early-stop: non deve scaricare modello_domanda.pdf dopo aver trovato classe + scadenza
     assert not any("uuid-modello" in c for c in calls)
+
+
+async def test_enrich_argo_notice_reads_second_interpello_pdf_when_both_score_positive(monkeypatch):
+    calls: list[str] = []
+    fake_pdf = b"%PDF-1.4\n" + (b"Y" * 12000) + b"\n%%EOF"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        calls.append(url)
+        if "/online/1000" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "descrizione": "Interpelli multipli",
+                    "categoriaDenominazione": "Albo",
+                    "allegati": [
+                        {"nome": "interpello_primaria_EEEE.pdf", "uuid": "uuid-1"},
+                        {"nome": "interpello_sostegno_ADSS.pdf", "uuid": "uuid-2"},
+                        {"nome": "modello_domanda.pdf", "uuid": "uuid-3"},
+                    ],
+                },
+            )
+        if "/allegati/" in url:
+            return httpx.Response(200, content=fake_pdf, headers={"content-type": "application/pdf"})
+        return httpx.Response(404)
+
+    async def fake_extract_bytes(data: bytes, **kwargs):
+        idx = len([c for c in calls if "/allegati/" in c])
+        if idx == 1:
+            return "Interpello EEEE scadenza 12/12/2026", "pypdf"
+        return "Interpello ADSS scadenza 13/12/2026", "pypdf"
+
+    monkeypatch.setattr("autointerpelli.collectors.argo_albo.extract_pdf_bytes", fake_extract_bytes)
+
+    notice = RawNotice(
+        source_type="argo_albo",
+        source_id="1000",
+        title="Pubblicazione interpelli",
+        url="https://example.org/?id=1000",
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        ok = await enrich_argo_notice(client, notice, target_classes=["EEEE", "ADSS"])
+
+    assert ok is True
+    assert "EEEE" in notice.detail_text
+    assert "ADSS" in notice.detail_text
+    assert any("uuid-1" in c for c in calls)
+    assert any("uuid-2" in c for c in calls)
+    assert not any("uuid-3" in c for c in calls)

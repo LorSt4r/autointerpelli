@@ -121,18 +121,22 @@ def parse_ust_torino_servizi_html(html: str, base_url: str = UST_TORINO_SERVIZI_
     return items
 
 
-async def collect_ust_torino(client: httpx.AsyncClient) -> tuple[list[RawNotice], bool]:
+async def collect_ust_torino_split(
+    client: httpx.AsyncClient,
+) -> tuple[list[RawNotice], bool, list[RawNotice], bool]:
     """
-    Raccoglie avvisi da UST Torino.
-    Restituisce (items, primary_ok). Il portale servizi.* è best-effort e non causa errore se in timeout.
+    Raccoglie separatamente WordPress UST Torino e il portale servizi interpello2026.
+    Restituisce `(wp_items, wp_ok, servizi_items, servizi_ok)`.
     """
-    items: list[RawNotice] = []
-    primary_ok = False
+    wp_items: list[RawNotice] = []
+    wp_ok = False
+    servizi_items: list[RawNotice] = []
+    servizi_ok = False
 
     resp = await safe_get(client, UST_TORINO_HTML_URL, retries=1)
     if resp and resp.status_code == 200:
-        primary_ok = True
-        items.extend(parse_ust_torino_html(resp.text, str(resp.url)))
+        wp_ok = True
+        wp_items.extend(parse_ust_torino_html(resp.text, str(resp.url)))
     else:
         logger.warning("UST Torino pagina principale non raggiungibile (%s).", resp.status_code if resp else "ERR")
 
@@ -145,8 +149,18 @@ async def collect_ust_torino(client: httpx.AsyncClient) -> tuple[list[RawNotice]
         ) as short_client:
             resp2 = await safe_get(short_client, UST_TORINO_SERVIZI_URL, retries=0)
             if resp2 and resp2.status_code == 200:
-                items.extend(parse_ust_torino_servizi_html(resp2.text, str(resp2.url)))
+                servizi_ok = True
+                servizi_items.extend(parse_ust_torino_servizi_html(resp2.text, str(resp2.url)))
     except Exception as exc:
         logger.debug("UST Torino portale servizi non raggiungibile (best-effort): %s", exc)
 
-    return items, primary_ok
+    return wp_items, wp_ok, servizi_items, servizi_ok
+
+
+async def collect_ust_torino(client: httpx.AsyncClient) -> tuple[list[RawNotice], bool]:
+    """
+    Raccoglie avvisi da UST Torino.
+    Restituisce (items, primary_ok). Il portale servizi.* è best-effort e non causa errore se in timeout.
+    """
+    wp_items, wp_ok, servizi_items, _ = await collect_ust_torino_split(client)
+    return wp_items + servizi_items, wp_ok

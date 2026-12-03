@@ -60,6 +60,21 @@ def edu_fallback_url(url: str) -> str | None:
     return None
 
 
+def domain_fallback_urls(url: str) -> list[str]:
+    """Restituisce possibili domini alternativi (.edu.it / .it) per vecchi URL scolastici."""
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+    out: list[str] = []
+    if host.endswith(".gov.it"):
+        base = host[:-7]
+        out.append(urlunparse(parsed._replace(netloc=base + ".edu.it")))
+        out.append(urlunparse(parsed._replace(netloc=base + ".it")))
+    elif host.endswith(".it") and not host.endswith(".edu.it"):
+        base = host[:-3]
+        out.append(urlunparse(parsed._replace(netloc=base + ".edu.it")))
+    return out
+
+
 def base_origin(url: str) -> str:
     """Restituisce schema + host (es. https://www.scuola.edu.it)."""
     p = urlparse(url)

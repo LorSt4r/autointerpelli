@@ -122,8 +122,9 @@ async def enrich_argo_notice(
             pdf_candidates.append((nome, str(att["uuid"])))
 
     pdf_candidates.sort(key=lambda item: score_pdf_name(item[0]), reverse=True)
+    selected = pdf_candidates[:max_pdfs]
 
-    for _, uid in pdf_candidates[:max_pdfs]:
+    for idx, (_, uid) in enumerate(selected):
         presign_resp = await safe_get(
             client,
             _ARGO_ALLEGATO_TMPL.format(uuid=uid),
@@ -162,7 +163,8 @@ async def enrich_argo_notice(
             has_cls = bool(extract_matching_classes(combined, target_classes))
             has_dead = bool(notice.deadline_hint or extract_metadata(combined, notice.page_links)["deadline"])
             if has_cls and has_dead:
-                break
+                if idx + 1 >= len(selected) or score_pdf_name(selected[idx + 1][0]) <= 0:
+                    break
 
     notice.detail_text = "\n".join(parts)
     return True

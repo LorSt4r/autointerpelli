@@ -16,7 +16,7 @@ from autointerpelli.collectors.base import create_async_client, extract_pdf_link
 from autointerpelli.collectors.generic_html import collect_generic_html
 from autointerpelli.collectors.nuvola_albo import collect_nuvola
 from autointerpelli.collectors.spaggiari_albo import collect_spaggiari
-from autointerpelli.collectors.ust_torino import collect_ust_torino
+from autointerpelli.collectors.ust_torino import collect_ust_torino_split
 from autointerpelli.collectors.ust_trapani import collect_ust_trapani
 from autointerpelli.collectors.wordpress_site import collect_wordpress
 from autointerpelli.config import AppConfig
@@ -35,7 +35,7 @@ from autointerpelli.matching import (
     strip_accents,
 )
 from autointerpelli.models import ConnectorRunStat, EnrichedNotice, RawNotice, ScanStats, School
-from autointerpelli.pdf_reader import extract_pdf_bytes, fetch_and_extract_pdf_text, rank_pdf_urls
+from autointerpelli.pdf_reader import extract_pdf_bytes, fetch_and_extract_pdf_text, rank_pdf_urls, score_pdf_name
 
 logger = logging.getLogger(__name__)
 
@@ -158,12 +158,13 @@ class ScanEngine:
                         if l not in raw.page_links:
                             raw.page_links.append(l)
 
-            # Se abbiamo PDF allegati e mancano ancora classi target o scadenza nel testo, leggi fino a 3 PDF ordinati per priorità
+            # Se abbiamo PDF allegati, leggi fino a 3 PDF ordinati per priorità;
+            # continua su eventuali altri bandi veri (score > 0) anche dopo il primo match
             for purl in rank_pdf_urls(raw.pdf_urls)[:3]:
                 combined_so_far = f"{raw.title}\n{raw.snippet}\n{raw.detail_text}"
                 has_cls = bool(extract_matching_classes(combined_so_far, self.config.target_classes))
                 has_dead = bool(extract_metadata(combined_so_far, raw.page_links)["deadline"])
-                if has_cls and has_dead:
+                if has_cls and has_dead and score_pdf_name(purl) <= 0:
                     break
                 pdf_txt = await fetch_and_extract_pdf_text(client, purl, max_bytes=max_pdf, db=self.db)
                 if pdf_txt:
@@ -246,7 +247,7 @@ class ScanEngine:
             ]
             ust_tasks = []
             if torino_zones:
-                ust_tasks.append(("torino_city", "ust_torino", collect_ust_torino(client)))
+                ust_tasks.append(("torino_city", "ust_torino_split", collect_ust_torino_split(client)))
             if "trapani_prov" in active_zones:
                 ust_tasks.append(("trapani_prov", "ust_trapani", collect_ust_trapani(client)))
 
@@ -254,6 +255,37 @@ class ScanEngine:
                 ust_results = await asyncio.gather(*(t[2] for t in ust_tasks), return_exceptions=True)
                 for (zkey, conn_name, _), res in zip(ust_tasks, ust_results):
                     stats.ust_sources_scanned += 1
+                    if conn_name == "ust_torino_split":
+                        cstat_wp = _get_cstat("ust_torino_wp")
+                        cstat_srv = _get_cstat("ust_torino_servizi")
+                        cstat_wp.sources_attempted += 1
+                        cstat_srv.sources_attempted += 1
+                        if isinstance(res, Exception):
+                            stats.ust_errors += 1
+                            cstat_wp.error_count += 1
+                            cstat_srv.error_count += 1
+                            logger.warning("Errore collector UST %s: %s", zkey, res)
+                        else:
+                            wp_items, wp_ok, srv_items, srv_ok = res
+                            if not wp_ok:
+                                stats.ust_errors += 1
+                                cstat_wp.error_count += 1
+                            else:
+                                cstat_wp.sources_ok += 1
+                                cstat_wp.items_fetched += len(wp_items)
+                                if not wp_items:
+                                    cstat_wp.sources_empty += 1
+                            if not srv_ok:
+                                cstat_srv.error_count += 1
+                            else:
+                                cstat_srv.sources_ok += 1
+                                cstat_srv.items_fetched += len(srv_items)
+                                if not srv_items:
+                                    cstat_srv.sources_empty += 1
+                            raw_items.extend(wp_items)
+                            raw_items.extend(srv_items)
+                        continue
+
                     cstat = _get_cstat(conn_name)
                     cstat.sources_attempted += 1
                     if isinstance(res, Exception):

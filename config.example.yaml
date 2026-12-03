@@ -32,3 +32,7 @@ scraping:
   scan_interval_minutes: 10
   discovery_refresh_days: 7
   notify_ambiguous: false
+
+# Optional overrides for schools whose official MIM Open Data URL is outdated/defunct:
+# school_url_overrides:
+#   TPIC829001: "https://icgaribaldisalemi.edu.it/"

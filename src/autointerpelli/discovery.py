@@ -15,7 +15,7 @@ import httpx
 from autointerpelli.collectors.base import (
     base_origin,
     create_async_client,
-    edu_fallback_url,
+    domain_fallback_urls,
     make_soup,
     safe_get,
     sanitize_school_url,
@@ -119,11 +119,18 @@ def parse_mim_csv(csv_text: str, config: AppConfig) -> list[School]:
             if origin not in cands:
                 cands.append(origin)
 
-    # Ordina i candidati mettendo al primo posto la sede centrale, poi i domini .edu.it
+    # Ordina i candidati mettendo al primo posto eventuali override manuali, poi la sede centrale, poi i domini .edu.it
     for ist_code, school in by_code.items():
         cands = candidate_urls.get(ist_code, [])
         primary = sede_url.get(ist_code, "")
+        override_raw = config.school_url_overrides.get(ist_code, "")
+        override_url = sanitize_school_url(override_raw) if override_raw else ""
         ordered: list[str] = []
+        if override_url:
+            ordered.append(override_url)
+            o_origin = base_origin(override_url)
+            if o_origin not in ordered:
+                ordered.append(o_origin)
         if primary:
             ordered.append(primary)
             p_origin = base_origin(primary)
@@ -240,9 +247,9 @@ async def _probe_single_school(
     for u in raw_candidates:
         if u not in candidates:
             candidates.append(u)
-        alt = edu_fallback_url(u)
-        if alt and alt not in candidates:
-            candidates.append(alt)
+        for alt in domain_fallback_urls(u):
+            if alt and alt not in candidates:
+                candidates.append(alt)
 
     async with sem:
         resp = None
