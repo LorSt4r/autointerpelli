@@ -10,4 +10,4 @@ services:
     volumes:
       - ./data:/app/data
       - ./config.yaml:/app/config.yaml:ro
-    mem_limit: 256m
+    mem_limit: 384m

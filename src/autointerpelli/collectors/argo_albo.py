@@ -5,12 +5,17 @@ from __future__ import annotations
 import logging
 import re
 import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING
 
 import httpx
 
 from autointerpelli.collectors.base import safe_get
+from autointerpelli.matching import extract_matching_classes, extract_metadata
 from autointerpelli.models import RawNotice, School
-from autointerpelli.pdf_reader import fetch_and_extract_pdf_text
+from autointerpelli.pdf_reader import extract_pdf_bytes, fetch_and_extract_pdf_text, score_pdf_name
+
+if TYPE_CHECKING:
+    from autointerpelli.db import Database
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +80,12 @@ async def enrich_argo_notice(
     notice: RawNotice,
     *,
     max_pdf_bytes: int = 5_242_880,
+    db: Database | None = None,
+    target_classes: list[str] | None = None,
+    max_pdfs: int = 3,
 ) -> bool:
     """
-    Arricchisce un avviso Argo con i dettagli dell'atto (/online/{id}) e il testo del primo allegato PDF.
+    Arricchisce un avviso Argo con i dettagli dell'atto (/online/{id}) e fino a `max_pdfs` allegati PDF/.pdf.p7m.
     Ritorna False se l'atto risulta annullato.
     """
     if not notice.source_id.isdigit():
@@ -105,35 +113,56 @@ async def enrich_argo_notice(
         notice.deadline_hint = f"fino al {data['dataArchiviazioneEffettiva']}"
 
     allegati = data.get("allegati") or []
-    first_pdf_uuid = ""
+    pdf_candidates: list[tuple[str, str]] = []
     for att in allegati:
         nome = str(att.get("nome") or "")
         if nome:
             parts.append(nome)
-        if not first_pdf_uuid and nome.lower().endswith(".pdf") and att.get("uuid"):
-            first_pdf_uuid = str(att["uuid"])
+        if nome.lower().endswith((".pdf", ".pdf.p7m")) and att.get("uuid"):
+            pdf_candidates.append((nome, str(att["uuid"])))
 
-    if first_pdf_uuid:
+    pdf_candidates.sort(key=lambda item: score_pdf_name(item[0]), reverse=True)
+
+    for _, uid in pdf_candidates[:max_pdfs]:
         presign_resp = await safe_get(
             client,
-            _ARGO_ALLEGATO_TMPL.format(uuid=first_pdf_uuid),
+            _ARGO_ALLEGATO_TMPL.format(uuid=uid),
             retries=1,
         )
-        if presign_resp and presign_resp.status_code == 200:
-            content_type = presign_resp.headers.get("content-type", "").lower()
-            if "pdf" in content_type or presign_resp.content.startswith(b"%PDF"):
-                # Caso raro: PDF restituito direttamente
-                notice.pdf_urls.append(str(presign_resp.url))
-            else:
-                # Formato standard Argo: stringa JSON con URL S3 firmato
-                try:
-                    s3_url = presign_resp.json()
-                    if isinstance(s3_url, str) and s3_url.startswith("http"):
-                        pdf_txt = await fetch_and_extract_pdf_text(client, s3_url, max_bytes=max_pdf_bytes)
-                        if pdf_txt:
-                            parts.append(pdf_txt)
-                except Exception:
-                    pass
+        if not presign_resp or presign_resp.status_code != 200:
+            continue
+
+        content_type = presign_resp.headers.get("content-type", "").lower()
+        if (
+            "pdf" in content_type
+            or presign_resp.content.startswith(b"%PDF")
+            or b"%PDF-" in presign_resp.content[:4096]
+        ):
+            pdf_txt, _ = await extract_pdf_bytes(presign_resp.content, db=db)
+            if pdf_txt:
+                parts.append(pdf_txt)
+        else:
+            # Formato standard Argo: stringa JSON con URL S3 firmato
+            try:
+                s3_url = presign_resp.json()
+                if isinstance(s3_url, str) and s3_url.startswith("http"):
+                    pdf_txt = await fetch_and_extract_pdf_text(
+                        client,
+                        s3_url,
+                        max_bytes=max_pdf_bytes,
+                        db=db,
+                    )
+                    if pdf_txt:
+                        parts.append(pdf_txt)
+            except Exception:
+                pass
+
+        if target_classes:
+            combined = "\n".join([notice.title, notice.snippet, *parts])
+            has_cls = bool(extract_matching_classes(combined, target_classes))
+            has_dead = bool(notice.deadline_hint or extract_metadata(combined, notice.page_links)["deadline"])
+            if has_cls and has_dead:
+                break
 
     notice.detail_text = "\n".join(parts)
     return True

@@ -35,7 +35,7 @@ from autointerpelli.matching import (
     strip_accents,
 )
 from autointerpelli.models import ConnectorRunStat, EnrichedNotice, RawNotice, ScanStats, School
-from autointerpelli.pdf_reader import fetch_and_extract_pdf_text
+from autointerpelli.pdf_reader import extract_pdf_bytes, fetch_and_extract_pdf_text, rank_pdf_urls
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +114,23 @@ class ScanEngine:
         max_pdf = self.config.scraping.pdf_max_bytes
         async with sem:
             if raw.source_type == "argo_albo":
-                return await enrich_argo_notice(client, raw, max_pdf_bytes=max_pdf)
+                return await enrich_argo_notice(
+                    client,
+                    raw,
+                    max_pdf_bytes=max_pdf,
+                    db=self.db,
+                    target_classes=self.config.target_classes,
+                )
 
-            # Se non abbiamo ancora testo dettagliato, scarica URL (PDF diretto o pagina HTML)
+            # Se non abbiamo ancora testo dettagliato, scarica URL (PDF/.p7m diretto o pagina HTML)
             if not raw.detail_text:
-                if raw.url.lower().endswith(".pdf"):
-                    pdf_txt = await fetch_and_extract_pdf_text(client, raw.url, max_bytes=max_pdf)
+                if raw.url.lower().endswith((".pdf", ".pdf.p7m")):
+                    pdf_txt = await fetch_and_extract_pdf_text(
+                        client,
+                        raw.url,
+                        max_bytes=max_pdf,
+                        db=self.db,
+                    )
                     if pdf_txt:
                         raw.detail_text = pdf_txt
                     return True
@@ -127,8 +138,12 @@ class ScanEngine:
                 resp = await safe_get(client, raw.url, retries=1)
                 if resp and resp.status_code == 200:
                     ctype = resp.headers.get("content-type", "").lower()
-                    if "pdf" in ctype or resp.content.startswith(b"%PDF"):
-                        pdf_txt = await fetch_and_extract_pdf_text(client, str(resp.url), max_bytes=max_pdf)
+                    if (
+                        "pdf" in ctype
+                        or resp.content.startswith(b"%PDF")
+                        or b"%PDF-" in resp.content[:4096]
+                    ):
+                        pdf_txt, _ = await extract_pdf_bytes(resp.content, db=self.db)
                         if pdf_txt:
                             raw.detail_text = pdf_txt
                         return True
@@ -143,12 +158,14 @@ class ScanEngine:
                         if l not in raw.page_links:
                             raw.page_links.append(l)
 
-            # Se abbiamo PDF allegati e mancano ancora classi target o scadenza nel testo, leggi il primo PDF
-            combined_so_far = f"{raw.title}\n{raw.snippet}\n{raw.detail_text}"
-            has_cls = bool(extract_matching_classes(combined_so_far, self.config.target_classes))
-            has_dead = bool(extract_metadata(combined_so_far, raw.page_links)["deadline"])
-            if raw.pdf_urls and (not has_cls or not has_dead):
-                pdf_txt = await fetch_and_extract_pdf_text(client, raw.pdf_urls[0], max_bytes=max_pdf)
+            # Se abbiamo PDF allegati e mancano ancora classi target o scadenza nel testo, leggi fino a 3 PDF ordinati per priorità
+            for purl in rank_pdf_urls(raw.pdf_urls)[:3]:
+                combined_so_far = f"{raw.title}\n{raw.snippet}\n{raw.detail_text}"
+                has_cls = bool(extract_matching_classes(combined_so_far, self.config.target_classes))
+                has_dead = bool(extract_metadata(combined_so_far, raw.page_links)["deadline"])
+                if has_cls and has_dead:
+                    break
+                pdf_txt = await fetch_and_extract_pdf_text(client, purl, max_bytes=max_pdf, db=self.db)
                 if pdf_txt:
                     raw.detail_text = f"{raw.detail_text}\n{pdf_txt}".strip()
 

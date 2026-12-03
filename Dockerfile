@@ -6,6 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-ita && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml README.md LICENSE config.example.yaml ./
 COPY src ./src
 

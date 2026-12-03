@@ -143,6 +143,13 @@ class Database:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_connector_runs_lookup ON connector_runs(connector, run_at);
+
+                CREATE TABLE IF NOT EXISTS pdf_cache (
+                    sha256 TEXT PRIMARY KEY,
+                    text TEXT NOT NULL,
+                    engine TEXT NOT NULL DEFAULT 'pypdf',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Migrazioni idempotenti per DB esistenti
@@ -810,3 +817,37 @@ class Database:
                 (limit,),
             ).fetchall()
             return [(int(r["chat_id"]), str(r["sender_name"]), str(r["text"]), str(r["created_at"])) for r in rows]
+
+    # --- PDF Text / OCR Cache ---
+
+    def get_pdf_cache(self, sha256: str) -> tuple[str, str] | None:
+        if not sha256:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT text, engine FROM pdf_cache WHERE sha256 = ?",
+                (sha256,),
+            ).fetchone()
+            if row is None:
+                return None
+            return str(row["text"]), str(row["engine"])
+
+    def set_pdf_cache(self, sha256: str, text: str, engine: str) -> None:
+        if not sha256:
+            return
+        now = utc_now_iso()
+        cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec="seconds")
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pdf_cache (sha256, text, engine, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(sha256) DO UPDATE SET
+                    text = excluded.text,
+                    engine = excluded.engine,
+                    created_at = excluded.created_at
+                """,
+                (sha256, text, engine, now),
+            )
+            self._conn.execute("DELETE FROM pdf_cache WHERE created_at < ?", (cutoff,))
+            self._conn.commit()

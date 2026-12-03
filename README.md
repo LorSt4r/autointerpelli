@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue" alt="PolyForm Noncommercial 1.0.0"></a>
 </p>
 
-An asynchronous, self-hosted public-sector ingestion and Telegram alerting engine for Italian school substitute teaching notices (*interpelli scolastici*, O.M. 88/2024). Built in Python 3.12 to run 24/7 inside a `≤256 MB` Docker container on Oracle Cloud ARM64 (`aarch64`).
+An asynchronous, self-hosted public-sector ingestion and Telegram alerting engine for Italian school substitute teaching notices (*interpelli scolastici*, O.M. 88/2024). Built in Python 3.12 to run 24/7 inside a `≤384 MB` Docker container on Oracle Cloud ARM64 (`aarch64`).
 
 ---
 
@@ -42,7 +42,7 @@ flowchart LR
   - `argo_albo.py`: Public Argo Albo Pretorio RSS 2.0 & JSON API (`/online/{id}`) + pre-signed S3 PDF attachments across `SC`/`SG`/`SR` school codes.
   - `spaggiari_albo.py`: Dual table + Bootstrap card parser with dedicated `asyncio.Semaphore(1)` pacing for `HTTP 429/509` shared-proxy rate limits.
   - `nuvola_albo.py`, `wordpress_site.py` (`wp-json/wp/v2/posts`), `generic_html.py`, `ust_torino.py` (12-column live portal parser), `ust_trapani.py`.
-- **Matching & Enrichment (`matching.py`, `pdf_reader.py`, `engine.py`):** Lazy PDF download (5 MB cap) and parsing in `asyncio.to_thread`, exclusion of false positives (decrees, ATA/DSGA, extensions), **D.M. 255/2023** subject-code normalization (`EEEE`, `ADEE`, `A011`, `A012`, `ADSS`), Italian timezone-aware deadline parsing (`Europe/Rome`), and expired-notice suppression.
+- **Matching & Enrichment (`matching.py`, `pdf_reader.py`, `engine.py`):** Lazy PDF / `.pdf.p7m` download (5 MB cap) and prioritized multi-attachment extraction (up to 3 PDFs) with `pypdf`, local Italian **Tesseract OCR fallback** (`pdftoppm` + `tesseract-ocr-ita`) for scanned PDFs, SHA-256 SQLite caching (`pdf_cache`), exclusion of false positives, **D.M. 255/2023** subject-code normalization (`EEEE`, `ADEE`, `A011`, `A012`, `ADSS`), and `Europe/Rome` deadline parsing.
 - **Persistence & Health (`db.py`, `Dockerfile`):** Thread-safe SQLite in WAL mode with idempotent migrations, 72-hour cross-source deduplication, per-chat preferences/muted schools, deadline reminder tracking, per-connector drift detection (`connector_runs` + `autointerpelli doctor`), and a Docker `HEALTHCHECK` verifying `last_scan_at` freshness.
 
 ---
@@ -54,9 +54,9 @@ flowchart LR
 | **Monitored Sources** | **153 state schools** + **2 regional UST portals** |
 | **Throughput** | **~11,000 raw items/cycle** scanned in **~65 seconds** |
 | **Polling Cadence** | Every **10 minutes** (3× faster than commercial 30-min trackers) |
-| **Memory Footprint** | Enforced **`≤256 MB`** Docker `mem_limit` on Oracle Cloud ARM64 |
+| **Memory Footprint** | Enforced **`≤384 MB`** Docker `mem_limit` on Oracle Cloud ARM64 (incl. OCR) |
 | **Cross-Source Dedup** | **72h window** in SQLite WAL (**101/136** duplicates filtered in benchmark) |
-| **Automated Tests** | **25/25** `pytest` & `pytest-asyncio` unit tests passing |
+| **Automated Tests** | **29/29** `pytest` & `pytest-asyncio` unit tests passing |
 
 ---
 
